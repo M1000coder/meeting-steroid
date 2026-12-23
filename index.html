@@ -1,0 +1,175 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Meeting Steroid — notes to decisions & actions</title>
+<meta name="description" content="Free local-first meeting notes turned into decisions, owned actions with deadlines, timed agenda and Markdown export. One file.">
+<style>
+:root{--bg:#0a1414;--card:#122222;--line:#234040;--txt:#ecfffa;--mut:#93b8b0;--acc:#00c2a8;--acc2:#ffd166;--bad:#ff6b81;--r:16px}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(900px 500px at 15% -10%,#064e43,transparent),var(--bg);color:var(--txt)}
+header,main{max-width:980px;margin:auto;padding:16px}h1{margin:4px 0;font-size:clamp(28px,6vw,44px)}h2{margin:0 0 10px}.sub,.mut{color:var(--mut)}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}button,.btn{background:var(--acc);color:#03251f;border:0;border-radius:12px;padding:11px 16px;font-weight:800;cursor:pointer;font-size:15px}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--txt)}button.on{background:var(--acc2);color:#2a1e00}button:active{transform:scale(.98)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+input,textarea,select{width:100%;background:#0a1a1a;color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:11px;margin:5px 0 10px;font:inherit}
+label{font-size:13px;color:var(--mut);font-weight:700}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.row button{flex:0 1 auto}
+.big{font-size:42px;font-weight:900}.pill{display:inline-block;padding:3px 10px;border:1px solid var(--line);border-radius:99px;font-size:12px;color:var(--mut);margin:2px}
+.pill.over{color:#fff;background:var(--bad);border-color:var(--bad)}.pill.soon{background:var(--acc2);color:#2a1e00}
+li{margin:9px 0}.done{text-decoration:line-through;color:var(--mut)}pre{white-space:pre-wrap;background:#0a1a1a;border:1px solid var(--line);border-radius:12px;padding:14px;overflow:auto}
+.bar{height:12px;background:#0a1a1a;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.hide{display:none}input[type=checkbox]{width:auto;transform:scale(1.4);margin-right:8px}
+</style></head><body>
+<header><div class="pill">💉 MEETING STEROID · free · local-first · no account</div>
+<h1>Meetings that end<br>with owners & dates.</h1>
+<p class="sub"><b>Problem:</b> notes nobody rereads, actions nobody owns. <b>Result:</b> paste rough notes → decisions, actions with owners + deadlines, a timed agenda, clean Markdown out. Nothing leaves this device.</p>
+<nav id="tabs"></nav></header>
+<main>
+<section id="view-notes"></section><section id="view-actions" class="hide"></section>
+<section id="view-agenda" class="hide"></section><section id="view-export" class="hide"></section>
+<section id="view-data" class="hide"></section>
+<p class="mut" style="text-align:center">MIT · Works offline after first load · Parsing is heuristic — always eyeball owners and dates before sending.</p>
+</main>
+<script>
+/*CORE_START*/
+"use strict";
+const DAYS={sunday:0,monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6};
+function iso(d){return d.toISOString().slice(0,10)}
+function parseDeadline(s,now){now=now?new Date(now):new Date();const t=" "+s.toLowerCase()+" ";
+ let m=t.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);if(m)return m[0];
+ m=t.match(/\b(\d{1,2})[\/](\d{1,2})(?:[\/](20\d{2}))?\b/);
+ if(m){const y=m[3]?+m[3]:now.getFullYear();return iso(new Date(Date.UTC(y,+m[2]-1,+m[1])))}
+ if(/\btomorrow\b/.test(t))return iso(new Date(now.getTime()+864e5));
+ if(/\btoday\b|\beod\b/.test(t))return iso(now);
+ m=t.match(/\bin (\d+) days?\b/);if(m)return iso(new Date(now.getTime()+ +m[1]*864e5));
+ m=t.match(/\b(?:by|before|on|due)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+ if(m){let add=(DAYS[m[1]]-now.getDay()+7)%7;if(add===0)add=7;return iso(new Date(now.getTime()+add*864e5))}
+ if(/\bnext week\b/.test(t))return iso(new Date(now.getTime()+7*864e5));
+ return null}
+function parseOwner(s){let m=s.match(/@([A-Za-zÀ-ÿ][\wÀ-ÿ'-]*)/);if(m)return m[1];
+ m=s.match(/(?:owner|assigned to|assignee)[:\s]+([A-ZÀ-Þ][a-zà-ÿ'-]+)/i);if(m)return m[1];
+ m=s.match(/^[-*•\s]*([A-ZÀ-Þ][a-zà-ÿ'-]+)\s*(?:to|will|should|must|:)\b/);if(m&&!/^(decision|action|todo|note|we|the)$/i.test(m[1]))return m[1];
+ return null}
+function clean(s){return s.replace(/^[-*•\s]+/,"").replace(/^(decision|decided|agreed|action|todo|to do|task)\s*[:\-]\s*/i,"")
+ .replace(/@[\wÀ-ÿ'-]+/g,"").replace(/\b(by|due|before)\s+(20\d{2}-\d{2}-\d{2}|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week)\b/gi,"")
+ .replace(/\s{2,}/g," ").replace(/[\s,;]+$/,"").trim()}
+function parseNotes(text,now){const decisions=[],actions=[],notes=[];
+ for(const raw of String(text||"").split(/\n+/)){const line=raw.trim();if(line.length<3)continue;
+  if(/^(decision|decided|agreed)\b/i.test(line)||/\bwe (decided|agreed)\b/i.test(line))
+   decisions.push({id:"d"+decisions.length+"-"+line.length,text:clean(line)});
+  else if(/^(action|todo|to do|task)\b/i.test(line)||/@[A-Za-zÀ-ÿ]/.test(line)||/\b(will|should|must|needs? to)\b/i.test(line)&&parseOwner(line))
+   actions.push({id:"a"+actions.length+"-"+line.length,text:clean(line),owner:parseOwner(line),due:parseDeadline(line,now),done:false});
+  else notes.push(line)}
+ return{decisions,actions,notes}}
+function agendaTotal(items){return items.reduce((a,i)=>a+(+i.minutes||0),0)}
+function overdue(actions,now){const t=iso(now?new Date(now):new Date());
+ return actions.filter(a=>!a.done&&a.due&&a.due<t)}
+function exportMarkdown(m){const L=[`# ${m.title||"Meeting"} — ${m.date||""}`,""];
+ if(m.attendees)L.push(`**Attendees:** ${m.attendees}`,"");
+ if(m.agenda&&m.agenda.length){L.push("## Agenda");m.agenda.forEach(i=>L.push(`- ${i.title} (${i.minutes} min)`));L.push("")}
+ L.push("## Decisions");(m.decisions||[]).forEach(d=>L.push(`- ${d.text}`));if(!(m.decisions||[]).length)L.push("- _None recorded_");
+ L.push("","## Actions");
+ (m.actions||[]).forEach(a=>L.push(`- [${a.done?"x":" "}] ${a.text}${a.owner?" — **@"+a.owner+"**":" — _no owner_"}${a.due?" — due "+a.due:""}`));
+ if(!(m.actions||[]).length)L.push("- _None recorded_");
+ if(m.notes&&m.notes.length){L.push("","## Notes");m.notes.forEach(n=>L.push(`- ${n}`))}
+ L.push("","_Generated locally with Meeting Steroid (MIT)._");return L.join("\n")}
+const Core={parseNotes,parseDeadline,parseOwner,clean,agendaTotal,overdue,exportMarkdown};
+if(typeof module!=="undefined")module.exports=Core;
+/*CORE_END*/
+</script>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY="meeting-steroid-v1";let S;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+const demo=`Decision: ship the landing page before the pricing page
+@Sara to draft the launch email by Friday
+Action: @Leo fix the signup bug by 2027-01-15
+Marco will book user interviews tomorrow
+We agreed to freeze new features this week
+Budget review moved to next week`;
+if(!S||!Array.isArray(S.meetings))S={meetings:[{id:1,title:"Weekly sync",date:new Date().toISOString().slice(0,10),attendees:"Sara, Leo, Marco",
+ raw:demo,decisions:[],actions:[],notes:[],agenda:[{title:"Wins & blockers",minutes:10},{title:"Decisions needed",minutes:15},{title:"Actions & owners",minutes:5}]}]};
+let cur=0;const M=()=>S.meetings[cur];
+const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
+const views=["notes","actions","agenda","export","data"];
+$("#tabs").innerHTML=views.map(v=>`<button data-v="${v}" class="${v==="notes"?"on":"ghost"}">${{notes:"📝 Notes",actions:"✅ Actions",agenda:"⏱ Agenda",export:"📤 Export",data:"💾 Data"}[v]}</button>`).join("");
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{views.forEach(v=>$("#view-"+v).classList.toggle("hide",v!==b.dataset.v));
+ document.querySelectorAll("#tabs button").forEach(x=>x.className=x===b?"on":"ghost");render()});
+function render(){renderNotes();renderActions();renderAgenda();renderExport();renderData()}
+function renderNotes(){const m=M();
+ $("#view-notes").innerHTML=`<div class="card"><h2>Meeting</h2>
+ <div class="row"><label>Saved<select id="sel">${S.meetings.map((x,i)=>`<option value="${i}" ${i===cur?"selected":""}>${esc(x.title)} · ${esc(x.date)}</option>`).join("")}</select></label>
+ <button class="ghost" id="new">+ New meeting</button></div>
+ <div class="row"><label>Title<input id="title" value="${esc(m.title)}"></label>
+ <label>Date<input id="date" type="date" value="${esc(m.date)}"></label>
+ <label>Attendees<input id="att" value="${esc(m.attendees||"")}" placeholder="Sara, Leo"></label></div>
+ <label>Rough notes — tip: start lines with <code>Decision:</code>, <code>Action:</code>, <code>@Name</code>, <code>by Friday</code></label>
+ <textarea id="raw" rows="9">${esc(m.raw||"")}</textarea>
+ <div class="row"><button id="parse">⚡ Extract decisions & actions</button></div>
+ <div class="grid" style="margin-top:14px">
+ <div><h3>🧭 Decisions (${m.decisions.length})</h3><ul>${m.decisions.map(d=>`<li>${esc(d.text)}</li>`).join("")||"<li class=mut>None yet — parse your notes.</li>"}</ul></div>
+ <div><h3>✅ Actions (${m.actions.length})</h3><ul>${m.actions.map(a=>`<li>${esc(a.text)} ${a.owner?`<span class="pill">@${esc(a.owner)}</span>`:'<span class="pill over">no owner</span>'} ${a.due?`<span class="pill">${a.due}</span>`:'<span class="pill soon">no date</span>'}</li>`).join("")||"<li class=mut>None yet.</li>"}</ul></div>
+ </div></div>`;
+ const sync=()=>{m.title=$("#title").value;m.date=$("#date").value;m.attendees=$("#att").value;m.raw=$("#raw").value;save()};
+ ["title","date","att","raw"].forEach(id=>$("#"+id).oninput=sync);
+ $("#sel").onchange=e=>{cur=+e.target.value;render()};
+ $("#new").onclick=()=>{S.meetings.unshift({id:Date.now(),title:"New meeting",date:new Date().toISOString().slice(0,10),attendees:"",raw:"",decisions:[],actions:[],notes:[],agenda:[]});cur=0;save();render()};
+ $("#parse").onclick=()=>{sync();const p=Core.parseNotes(m.raw);m.decisions=p.decisions;m.actions=p.actions;m.notes=p.notes;save();render()}}
+function duePill(a){if(!a.due)return '<span class="pill soon">no date</span>';
+ const t=new Date().toISOString().slice(0,10);
+ return `<span class="pill ${!a.done&&a.due<t?"over":""}">${!a.done&&a.due<t?"⚠ overdue ":""}${a.due}</span>`}
+function renderActions(){const m=M(),open=m.actions.filter(a=>!a.done).length,over=Core.overdue(m.actions).length;
+ $("#view-actions").innerHTML=`<div class="grid"><div class="card"><h2>Actions <span class="pill">${open} open</span>${over?`<span class="pill over">${over} overdue</span>`:""}</h2>
+ <ul style="list-style:none;padding:0">${m.actions.map((a,i)=>`<li><input type="checkbox" data-done="${i}" ${a.done?"checked":""}>
+ <span class="${a.done?"done":""}">${esc(a.text)}</span><br>${a.owner?`<span class="pill">@${esc(a.owner)}</span>`:'<span class="pill over">no owner</span>'}${duePill(a)}
+ <button class="ghost" data-del="${i}">✕</button></li>`).join("")||"<li class=mut>No actions. Parse notes or add one →</li>"}</ul></div>
+ <div class="card"><h2>Add action manually</h2><label>What</label><input id="aText" placeholder="Send the invoice">
+ <div class="row"><label>Owner<input id="aOwner" placeholder="Sara"></label><label>Due<input id="aDue" type="date"></label></div>
+ <button id="aAdd">Add action</button>
+ <h3>By owner</h3><ul>${Object.entries(m.actions.reduce((g,a)=>{const k=a.owner||"⚠ unassigned";g[k]=(g[k]||0)+(!a.done);return g},{}))
+ .map(([k,v])=>`<li><b>${esc(k)}</b> — ${v} open</li>`).join("")||"<li class=mut>—</li>"}</ul></div></div>`;
+ document.querySelectorAll("[data-done]").forEach(c=>c.onchange=()=>{m.actions[+c.dataset.done].done=c.checked;save();render()});
+ document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{m.actions.splice(+b.dataset.del,1);save();render()});
+ $("#aAdd").onclick=()=>{if(!$("#aText").value.trim())return alert("Write the action.");
+  m.actions.push({id:"m"+Date.now(),text:$("#aText").value.trim(),owner:$("#aOwner").value.trim()||null,due:$("#aDue").value||null,done:false});save();render()}}
+let timer=null,left=0,agendaIdx=0;
+function fmt(s){return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
+function renderAgenda(){const m=M(),total=Core.agendaTotal(m.agenda),item=m.agenda[agendaIdx];
+ $("#view-agenda").innerHTML=`<div class="grid"><div class="card"><h2>Agenda <span class="pill">${total} min total</span></h2>
+ <ol>${m.agenda.map((a,i)=>`<li class="${i===agendaIdx?"":"mut"}"><b>${esc(a.title)}</b> — ${a.minutes} min
+ <button class="ghost" data-start="${i}">▶</button> <button class="ghost" data-adel="${i}">✕</button></li>`).join("")||"<li class=mut>Empty.</li>"}</ol>
+ <div class="row"><label>Item<input id="agT" placeholder="Budget decision"></label>
+ <label>Minutes<input id="agM" type="number" value="10" min="1" max="240"></label></div>
+ <button id="agAdd">Add item</button></div>
+ <div class="card" style="text-align:center"><h2>⏱ Now</h2><p>${item?esc(item.title):"—"}</p>
+ <div class="big" id="clock">${fmt(Math.max(0,left))}</div>
+ <div class="bar"><i style="width:${item&&item.minutes?Math.min(100,100*(1-left/(item.minutes*60))):0}%"></i></div>
+ <div class="row" style="justify-content:center;margin-top:12px"><button id="tToggle">${timer?"Pause":"Start"}</button>
+ <button class="ghost" id="tNext">Next item →</button></div>
+ <p class="mut">Timebox ruthlessly: park tangents, decide, assign, move on.</p></div></div>`;
+ $("#agAdd").onclick=()=>{if(!$("#agT").value.trim())return;m.agenda.push({title:$("#agT").value.trim(),minutes:+$("#agM").value||10});save();render()};
+ document.querySelectorAll("[data-adel]").forEach(b=>b.onclick=()=>{m.agenda.splice(+b.dataset.adel,1);save();render()});
+ document.querySelectorAll("[data-start]").forEach(b=>b.onclick=()=>{agendaIdx=+b.dataset.start;left=m.agenda[agendaIdx].minutes*60;renderAgenda()});
+ $("#tToggle").onclick=()=>{if(timer){clearInterval(timer);timer=null;renderAgenda();return}
+  if(left<=0&&item)left=item.minutes*60;
+  timer=setInterval(()=>{left--;const c=$("#clock");if(c)c.textContent=fmt(Math.max(0,left));
+   if(left<=0){clearInterval(timer);timer=null;try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}renderAgenda()}},1000);renderAgenda()};
+ $("#tNext").onclick=()=>{clearInterval(timer);timer=null;agendaIdx=Math.min(agendaIdx+1,Math.max(0,m.agenda.length-1));
+  left=m.agenda[agendaIdx]?m.agenda[agendaIdx].minutes*60:0;renderAgenda()}}
+function download(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:type||"text/plain"}));a.download=name;a.click()}
+function renderExport(){const md=Core.exportMarkdown(M());
+ $("#view-export").innerHTML=`<div class="card"><h2>Export Markdown</h2>
+ <div class="row"><button id="dl">⬇ Download .md</button><button class="ghost" id="copy">Copy</button>
+ <button class="ghost" id="mail">Open in email</button></div><pre>${esc(md)}</pre></div>`;
+ $("#dl").onclick=()=>download((M().title||"meeting").replace(/\W+/g,"-").toLowerCase()+".md",md,"text/markdown");
+ $("#copy").onclick=()=>navigator.clipboard&&navigator.clipboard.writeText(md).then(()=>alert("Copied"));
+ $("#mail").onclick=()=>location.href="mailto:?subject="+encodeURIComponent(M().title+" — decisions & actions")+"&body="+encodeURIComponent(md)}
+function renderData(){$("#view-data").innerHTML=`<div class="card"><h2>Your data, your file</h2>
+ <p class="mut">${S.meetings.length} meeting(s) stored only in this browser (localStorage).</p>
+ <div class="row"><button id="exp">⬇ Export JSON</button>
+ <label class="btn ghost" style="text-align:center">⬆ Import JSON<input id="imp" type="file" accept=".json,application/json" class="hide"></label>
+ <button class="ghost" id="wipe">Erase all</button></div></div>`;
+ $("#exp").onclick=()=>download("meeting-steroid.json",JSON.stringify(S,null,2),"application/json");
+ $("#imp").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{const d=JSON.parse(t);
+  if(!Array.isArray(d.meetings)||!d.meetings.length)throw 0;S=d;cur=0;save();render();alert("Imported")}).catch(()=>alert("Invalid file"))};
+ $("#wipe").onclick=()=>{if(confirm("Erase all meetings?")){localStorage.removeItem(KEY);location.reload()}}}
+render();
+</script></body></html>
