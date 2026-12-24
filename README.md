@@ -1,6 +1,9 @@
 # Meeting Steroid 💉🤝
 
-**One file. Free forever. Your data never leaves your device.**
+**Meeting notes that become decisions, owners and deadlines.**
+
+> Proof: `Decision:`, `Action:`, `@Name` and date parsing into an actions board with overdue and no-owner warnings, plus Markdown export.
+> **Try it: open `index.html`, paste last meeting's notes, check the action list.**
 
 ![Meeting Steroid](assets/hero.svg)
 
